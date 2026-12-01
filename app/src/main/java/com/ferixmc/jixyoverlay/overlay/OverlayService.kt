@@ -72,7 +72,7 @@ class OverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var bubble: TextView? = null
+    private var bubble: View? = null
     private var menu: LinearLayout? = null
     private var chatRoot: LinearLayout? = null
     private var cropRoot: LinearLayout? = null
@@ -138,15 +138,32 @@ class OverlayService : Service() {
     private fun windowParams(width: Int, height: Int, flags: Int, gravity: Int = Gravity.TOP or Gravity.START): WindowManager.LayoutParams =
         WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT).apply { this.gravity = gravity; x = dp(14); y = dp(160) }
 
+    private inner class DraggableBubbleView : View(this@OverlayService) {
+        private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0, 229, 255) }
+        private val letterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(15, 15, 15)
+            textSize = dp(21).toFloat()
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val centerX = width / 2f
+            val centerY = height / 2f
+            canvas.drawCircle(centerX, centerY, min(width, height) / 2f, circlePaint)
+            canvas.drawText("J", centerX, centerY - (letterPaint.ascent() + letterPaint.descent()) / 2f, letterPaint)
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+    }
+
     private fun showBubble() {
         if (bubble != null || !Settings.canDrawOverlays(this)) return
-        val view = TextView(this).apply {
-            text = "J"
-            textSize = 21f
-            setTextColor(Color.rgb(15, 15, 15))
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = rounded(Color.rgb(0, 229, 255), dp(28))
+        val view = DraggableBubbleView().apply {
             alpha = opacity
             elevation = dp(10).toFloat()
             contentDescription = "Buka Jixys Overlay"
