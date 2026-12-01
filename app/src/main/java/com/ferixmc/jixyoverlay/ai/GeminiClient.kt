@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.ferixmc.jixyoverlay.BuildConfig
 import com.ferixmc.jixyoverlay.util.BitmapPayload
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,30 +28,49 @@ object GeminiClient {
         }
         contents.put(JSONObject().put("role", "user").put("parts", parts))
         val body = JSONObject().put("contents", contents).put("generationConfig", JSONObject().put("temperature", 0.4).put("maxOutputTokens", 1024))
-        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$key").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 20_000
-            readTimeout = 45_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        }
-        try {
-            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val status = connection.responseCode
-            val response = (if (status in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) {
-                val detail = runCatching { JSONObject(response).optJSONObject("error")?.optString("message") }.getOrNull()
-                throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Gemini API mengembalikan HTTP $status")
+        val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$key")
+        val payload = body.toString().toByteArray(Charsets.UTF_8)
+        val maxRetries = 2
+
+        for (attempt in 0..maxRetries) {
+            val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = 45_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
-            val candidates = JSONObject(response).optJSONArray("candidates") ?: JSONArray()
-            val responseParts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
-            val answer = buildString {
-                for (i in 0 until responseParts.length()) append(responseParts.optJSONObject(i)?.optString("text").orEmpty())
-            }.trim()
-            answer.ifBlank { "Gemini tidak memberikan jawaban teks." }
-        } finally {
-            connection.disconnect()
+            var retryDelayMillis: Long? = null
+            val answer = try {
+                connection.outputStream.use { it.write(payload) }
+                val status = connection.responseCode
+                val response = (if (status in 200..299) connection.inputStream else connection.errorStream)
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) {
+                    val detail = runCatching { JSONObject(response).optJSONObject("error")?.optString("message") }.getOrNull()
+                    if ((status == 429 || status in 500..599) && attempt < maxRetries) {
+                        retryDelayMillis = connection.getHeaderField("Retry-After")
+                            ?.toLongOrNull()
+                            ?.coerceIn(1L, 10L)
+                            ?.times(1_000L)
+                            ?: (1_000L * (1L shl attempt))
+                        null
+                    } else {
+                        throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Gemini API mengembalikan HTTP $status")
+                    }
+                } else {
+                    val candidates = JSONObject(response).optJSONArray("candidates") ?: JSONArray()
+                    val responseParts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
+                    buildString {
+                        for (i in 0 until responseParts.length()) append(responseParts.optJSONObject(i)?.optString("text").orEmpty())
+                    }.trim().ifBlank { "Gemini tidak memberikan jawaban teks." }
+                }
+            } finally {
+                connection.disconnect()
+            }
+            if (answer != null) return@withContext answer
+            delay(retryDelayMillis ?: 1_000L)
         }
+        throw IllegalStateException("Gemini sementara sibuk setelah beberapa percobaan. Silakan coba lagi nanti.")
     }
 }
