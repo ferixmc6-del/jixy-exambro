@@ -66,13 +66,13 @@ class MainActivity : ComponentActivity() {
         var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
         var accessibilityEnabled by remember { mutableStateOf(isAccessibilityEnabled()) }
         var mediaGranted by remember { mutableStateOf(hasMediaPermission()) }
-        var apiConfigured by remember { mutableStateOf(BuildConfig.GEMINI_API_KEY.isNotBlank()) }
+        var apiConfigured by remember { mutableStateOf(BuildConfig.GROQ_API_KEY.isNotBlank()) }
         LaunchedEffect(Unit) {
             while (true) {
                 overlayGranted = Settings.canDrawOverlays(this@MainActivity)
                 accessibilityEnabled = isAccessibilityEnabled()
                 mediaGranted = hasMediaPermission()
-                apiConfigured = BuildConfig.GEMINI_API_KEY.isNotBlank()
+                apiConfigured = BuildConfig.GROQ_API_KEY.isNotBlank()
                 delay(900)
             }
         }
@@ -112,8 +112,8 @@ class MainActivity : ComponentActivity() {
                 PermissionRow("Akses gambar", "Membaca screenshot tersimpan agar dapat dipotong.", "⌕", mediaGranted) {
                     requestMediaPermission()
                 }
-                PermissionRow("Gemini API", "Kunci dibaca dari local.properties; tidak disimpan di Git.", "✦", apiConfigured) {
-                    if (!apiConfigured) Toast.makeText(this@MainActivity, "Tambahkan GEMINI_API_KEY ke local.properties lalu build ulang.", Toast.LENGTH_LONG).show()
+                PermissionRow("Groq API", "Kunci dibaca saat build dari local.properties atau environment.", "✦", apiConfigured) {
+                    if (!apiConfigured) Toast.makeText(this@MainActivity, "Tambahkan GROQ_API_KEY ke local.properties atau environment lalu build ulang.", Toast.LENGTH_LONG).show()
                 }
 
                 Button(
@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Text("Aktifkan Jixy Bubble", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
-                Text("Privasi: prompt dan gambar yang kamu kirim diproses oleh Google Gemini. Jangan kirim informasi rahasia.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                Text("Privasi: prompt dan gambar yang kamu kirim diproses oleh Groq menggunakan model Qwen dengan kemampuan vision. Jangan kirim informasi rahasia.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                 Text("Screenshot menggunakan aksi sistem Accessibility (tanpa MediaProjection). Ketersediaan gambar di Galeri bergantung pada perangkat dan versi Android.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(10.dp))
             }

@@ -10,8 +10,8 @@ val localProperties = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use(::load)
 }
-val geminiKey = providers.environmentVariable("GEMINI_API_KEY").orElse(localProperties.getProperty("GEMINI_API_KEY", "")).get()
-val escapedGeminiKey = geminiKey.replace("\\", "\\\\").replace("\"", "\\\"")
+val groqKey = providers.environmentVariable("GROQ_API_KEY").orElse(localProperties.getProperty("GROQ_API_KEY", "")).get()
+val escapedGroqKey = groqKey.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     namespace = "com.ferixmc.jixyoverlay"
@@ -23,7 +23,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
-        buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiKey\"")
+        buildConfigField("String", "GROQ_API_KEY", "\"$escapedGroqKey\"")
     }
 
     buildFeatures {
@@ -47,6 +47,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")

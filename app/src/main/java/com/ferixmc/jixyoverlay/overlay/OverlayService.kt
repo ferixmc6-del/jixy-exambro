@@ -29,28 +29,27 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import android.content.pm.ServiceInfo
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.ferixmc.jixyoverlay.MainActivity
 import com.ferixmc.jixyoverlay.R
 import com.ferixmc.jixyoverlay.accessibility.ScreenshotBridge
-import com.ferixmc.jixyoverlay.ai.GeminiClient
+import com.ferixmc.jixyoverlay.ai.GroqClient
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -60,6 +59,7 @@ import java.io.FileNotFoundException
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class OverlayService : Service() {
     companion object {
@@ -74,17 +74,16 @@ class OverlayService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var bubble: View? = null
     private var menu: LinearLayout? = null
-    private var chatRoot: LinearLayout? = null
+    private var chatRoot: ComposeView? = null
     private var cropRoot: LinearLayout? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var menuParams: WindowManager.LayoutParams? = null
     private var chatParams: WindowManager.LayoutParams? = null
     private var cropParams: WindowManager.LayoutParams? = null
-    private var chatLog: TextView? = null
-    private var chatScroll: ScrollView? = null
-    private var promptInput: EditText? = null
-    private var attachmentPreview: ImageView? = null
-    private var attachmentBitmap: Bitmap? = null
+    private val chatMessages = mutableStateListOf(ChatMessage(0L, "JixyGPT", "Halo, aku JixyGPT. Apa yang ingin kamu tanyakan?"))
+    private val selectedAttachment = mutableStateOf<Bitmap?>(null)
+    private var nextChatMessageId = 1L
+    private var statusMessageId: Long? = null
     private var opacity = 0.9f
     private var selectedMode = CaptureMode.AI
     private var conversation = mutableListOf<Pair<String, String>>()
@@ -106,10 +105,12 @@ class OverlayService : Service() {
     override fun onDestroy() {
         removeWindow(cropRoot); cropRoot = null
         removeWindow(chatRoot); chatRoot = null
+        chatParams = null
         removeWindow(menu); menu = null
         removeWindow(bubble); bubble = null
-        attachmentBitmap?.let { if (!it.isRecycled) it.recycle() }
-        attachmentBitmap = null
+        selectedAttachment.value?.let { if (!it.isRecycled) it.recycle() }
+        selectedAttachment.value = null
+        chatMessages.clear()
         scope.cancel()
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -253,66 +254,105 @@ class OverlayService : Service() {
     private fun showChat() {
         if (chatRoot != null) return
         val screenWidth = resources.displayMetrics.widthPixels
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded(Color.rgb(23, 25, 26), dp(22))
-            elevation = dp(18).toFloat()
-        }
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val title = TextView(this).apply { text = "JixyGPT"; textSize = 17f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD }
-        header.addView(title, LinearLayout.LayoutParams(0, dp(40), 1f))
-        header.addView(toolButton("×", "Tutup chat.") { closeChat() }.apply { textSize = 23f; gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)) })
-        root.addView(header)
-        val scroll = ScrollView(this).apply { setFillViewport(true); isVerticalScrollBarEnabled = false }
-        val log = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE); setPadding(dp(4), dp(8), dp(4), dp(10)); text = "Halo, aku JixyGPT. Apa yang ingin kamu tanyakan?"; setTextIsSelectable(true) }
-        scroll.addView(log)
-        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(8); bottomMargin = dp(8) })
-        val preview = ImageView(this).apply { visibility = View.GONE; scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(Color.rgb(45, 48, 50), dp(12)); contentDescription = "Pratinjau gambar lampiran" }
-        root.addView(preview, LinearLayout.LayoutParams(dp(70), dp(70)).apply { bottomMargin = dp(8) })
-        attachmentPreview = preview
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val input = EditText(this).apply {
-            hint = "Tanya JixyGPT..."
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            minLines = 1
-            maxLines = 4
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = rounded(Color.rgb(43, 46, 47), dp(14))
-            imeOptions = EditorInfo.IME_ACTION_SEND
-        }
-        promptInput = input
-        input.setOnFocusChangeListener { _, focused -> if (focused) enableChatFocus() }
-        input.setOnEditorActionListener { _, actionId, _ -> if (actionId == EditorInfo.IME_ACTION_SEND) { sendTypedMessage(); true } else false }
-        row.addView(input, LinearLayout.LayoutParams(0, dp(48), 1f))
-        row.addView(toolButton("＋", "Pilih gambar untuk diunggah.") { launchImagePicker() }.apply { textSize = 22f; gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(44), dp(48)).apply { leftMargin = dp(5) } })
-        row.addView(toolButton("↑", "Kirim pesan.") { sendTypedMessage() }.apply { textSize = 20f; gravity = Gravity.CENTER; setTextColor(Color.rgb(0, 229, 255)); layoutParams = LinearLayout.LayoutParams(dp(44), dp(48)).apply { leftMargin = dp(5) } })
-        root.addView(row)
-
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        val width = min(dp(360), screenWidth - dp(24)).coerceAtLeast(dp(260))
-        val params = windowParams(width, dp(440), flags)
-        params.x = ((bubbleParams?.x ?: 0) + dp(64)).coerceAtMost(screenWidth - width - dp(8)).coerceAtLeast(dp(8))
-        params.y = ((bubbleParams?.y ?: dp(150)) - dp(80)).coerceAtLeast(dp(12))
-        params.gravity = Gravity.TOP or Gravity.START
-        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        chatRoot = root; chatParams = params; chatLog = log; chatScroll = scroll
-        runCatching { windowManager.addView(root, params) }.onFailure { chatRoot = null; chatParams = null; toast("Tidak dapat membuka jendela chat.") }
-        attachmentBitmap?.let { preview.setImageBitmap(it); preview.visibility = View.VISIBLE }
+        val screenHeight = resources.displayMetrics.heightPixels
+        val maxWidth = (screenWidth - dp(24)).coerceAtLeast(1)
+        val maxHeight = (screenHeight - dp(24)).coerceAtLeast(1)
+        val minWidth = min(dp(260), maxWidth)
+        val minHeight = min(dp(300), maxHeight)
+        val width = min(dp(360), maxWidth).coerceAtLeast(minWidth)
+        val height = min(dp(460), maxHeight).coerceAtLeast(minHeight)
+        val root = ComposeView(this).apply {
+            elevation = dp(18).toFloat()
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                ChatOverlay(
+                    messages = chatMessages,
+                    selectedImage = selectedAttachment.value,
+                    onSend = ::sendTypedMessage,
+                    onPickImage = ::launchImagePicker,
+                    onClose = ::closeChat,
+                    onFocusChanged = ::setChatFocusable,
+                    onInteractionStart = { setChatTouchModal(true) },
+                    onDrag = { dx, dy -> moveChatWindow(dx, dy) },
+                    onInteractionEnd = { setChatTouchModal(false) },
+                    onResize = { dx, dy -> resizeChatWindow(dx, dy) }
+                )
+            }
+        }
+        val params = windowParams(width, height, flags).apply {
+            gravity = Gravity.TOP or Gravity.START
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            x = ((bubbleParams?.x ?: dp(8)) + dp(64)).coerceIn(0, (screenWidth - width).coerceAtLeast(0))
+            y = ((bubbleParams?.y ?: dp(150)) - dp(80)).coerceIn(0, (screenHeight - height).coerceAtLeast(0))
+        }
+        chatRoot = root
+        chatParams = params
+        runCatching { windowManager.addView(root, params) }.onFailure {
+            root.disposeComposition()
+            chatRoot = null
+            chatParams = null
+            toast("Tidak dapat membuka jendela chat.")
+        }
     }
 
-    private fun enableChatFocus() {
+    private fun setChatFocusable(focused: Boolean) {
         val root = chatRoot ?: return
         val params = chatParams ?: return
-        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        val updatedFlags = if (focused) {
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        } else {
+            params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        if (updatedFlags != params.flags) {
+            params.flags = updatedFlags
+            runCatching { windowManager.updateViewLayout(root, params) }
+        }
+    }
+
+    private fun setChatTouchModal(interacting: Boolean) {
+        val root = chatRoot ?: return
+        val params = chatParams ?: return
+        val updatedFlags = if (interacting) {
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()
+        } else {
+            params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        }
+        if (updatedFlags != params.flags) {
+            params.flags = updatedFlags
+            runCatching { windowManager.updateViewLayout(root, params) }
+        }
+    }
+
+    private fun moveChatWindow(deltaX: Float, deltaY: Float) {
+        val root = chatRoot ?: return
+        val params = chatParams ?: return
+        val metrics = resources.displayMetrics
+        params.x = (params.x + deltaX.roundToInt()).coerceIn(0, (metrics.widthPixels - params.width).coerceAtLeast(0))
+        params.y = (params.y + deltaY.roundToInt()).coerceIn(0, (metrics.heightPixels - params.height).coerceAtLeast(0))
+        runCatching { windowManager.updateViewLayout(root, params) }
+    }
+
+    private fun resizeChatWindow(deltaX: Float, deltaY: Float) {
+        val root = chatRoot ?: return
+        val params = chatParams ?: return
+        val metrics = resources.displayMetrics
+        val maxWidth = (metrics.widthPixels - dp(16)).coerceAtLeast(1)
+        val maxHeight = (metrics.heightPixels - dp(24)).coerceAtLeast(1)
+        val minWidth = min(dp(260), maxWidth)
+        val minHeight = min(dp(300), maxHeight)
+        params.width = (params.width + deltaX.roundToInt()).coerceIn(minWidth, maxWidth)
+        params.height = (params.height + deltaY.roundToInt()).coerceIn(minHeight, maxHeight)
+        params.x = params.x.coerceIn(0, (metrics.widthPixels - params.width).coerceAtLeast(0))
+        params.y = params.y.coerceIn(0, (metrics.heightPixels - params.height).coerceAtLeast(0))
         runCatching { windowManager.updateViewLayout(root, params) }
     }
 
     private fun closeChat() {
-        try { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(promptInput?.windowToken, 0) } catch (_: Exception) { }
-        removeWindow(chatRoot); chatRoot = null; chatParams = null; chatLog = null; chatScroll = null; promptInput = null; attachmentPreview = null
+        try { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(chatRoot?.windowToken, 0) } catch (_: Exception) { }
+        removeWindow(chatRoot)
+        chatRoot = null
+        chatParams = null
     }
 
     private fun launchImagePicker() {
@@ -328,58 +368,65 @@ class OverlayService : Service() {
                 catch (_: SecurityException) { null }
             }
             if (bitmap == null) { toast("Gambar tidak dapat dibaca. Pilih ulang lampiran."); return@launch }
-            attachmentBitmap?.let { if (!it.isRecycled) it.recycle() }
-            attachmentBitmap = bitmap
+            selectedAttachment.value?.let { if (!it.isRecycled) it.recycle() }
+            selectedAttachment.value = bitmap
             showChat()
-            attachmentPreview?.setImageBitmap(bitmap)
-            attachmentPreview?.visibility = View.VISIBLE
         }
     }
 
-    private fun sendTypedMessage() {
-        val input = promptInput ?: return
-        val text = input.text.toString().trim()
-        val image = attachmentBitmap
+    private fun sendTypedMessage(text: String) {
+        val image = selectedAttachment.value
         if (text.isBlank() && image == null) { toast("Tulis pesan atau lampirkan gambar terlebih dahulu."); return }
-        input.setText("")
-        attachmentBitmap = null
-        attachmentPreview?.setImageDrawable(null)
-        attachmentPreview?.visibility = View.GONE
-        enableChatFocus()
-        sendToGemini(text, image)
+        selectedAttachment.value = null
+        sendToGroq(text, image)
     }
 
-    private fun sendToGemini(prompt: String, image: Bitmap?) {
+    private fun sendToGroq(prompt: String, image: Bitmap?) {
         showChat()
-        appendChat("Kamu", if (prompt.isBlank()) "Jelaskan gambar ini." else prompt)
-        appendChat("JixyGPT", "Berpikir…")
+        val userPrompt = if (prompt.isBlank()) "Jelaskan gambar ini." else prompt
+        appendChat("Kamu", userPrompt)
+        val responseId = appendChat("JixyGPT", "Berpikir…", isLoading = true)
         val history = conversation.toList()
         scope.launch {
             try {
-                val answer = withContext(Dispatchers.IO) { GeminiClient.generate(prompt, image, history) }
-                conversation.add("user" to if (prompt.isBlank()) "Jelaskan gambar ini." else prompt)
+                val answer = withContext(Dispatchers.IO) { GroqClient.generate(prompt, image, history) }
+                conversation.add("user" to userPrompt)
                 conversation.add("assistant" to answer)
-                replaceThinking(answer)
+                replaceChatMessage(responseId, answer)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                replaceThinking("Tidak berhasil: ${e.message ?: "kesalahan jaringan"}")
+                replaceChatMessage(responseId, "Tidak berhasil: ${e.message ?: "kesalahan jaringan"}")
             } finally {
                 if (image != null && !image.isRecycled) image.recycle()
             }
         }
     }
 
-    private fun appendChat(speaker: String, text: String) {
-        val log = chatLog ?: return
-        log.append("\n\n$speaker\n$text")
-        chatScroll?.post { chatScroll?.fullScroll(View.FOCUS_DOWN) }
+    private fun appendChat(speaker: String, text: String, isLoading: Boolean = false): Long {
+        val id = nextChatMessageId++
+        chatMessages.add(ChatMessage(id, speaker, text, isLoading))
+        if (speaker == "JixyGPT" && !isLoading) statusMessageId = id
+        return id
     }
 
     private fun replaceThinking(answer: String) {
-        val log = chatLog ?: return
-        val current = log.text.toString()
-        val marker = "\n\nJixyGPT\nBerpikir…"
-        log.text = if (current.endsWith(marker)) current.removeSuffix(marker) + "\n\nJixyGPT\n$answer" else "$current\n\nJixyGPT\n$answer"
-        chatScroll?.post { chatScroll?.fullScroll(View.FOCUS_DOWN) }
+        val id = statusMessageId
+        statusMessageId = null
+        if (id == null) {
+            appendChat("JixyGPT", answer)
+        } else {
+            replaceChatMessage(id, answer)
+        }
+    }
+
+    private fun replaceChatMessage(id: Long, text: String) {
+        val index = chatMessages.indexOfFirst { it.id == id }
+        if (index < 0) {
+            appendChat("JixyGPT", text)
+        } else {
+            chatMessages[index] = chatMessages[index].copy(text = text, isLoading = false)
+        }
     }
 
     private fun beginCapture(mode: CaptureMode) {
@@ -417,7 +464,7 @@ class OverlayService : Service() {
     private fun processCrop(crop: Bitmap, mode: CaptureMode) {
         if (mode == CaptureMode.AI) {
             showChat()
-            sendToGemini("Analisis area layar ini. Jelaskan isinya dan bantu jawab jika ada pertanyaan atau soal yang terlihat.", crop)
+            sendToGroq("Analisis area layar ini. Jelaskan isinya dan bantu jawab jika ada pertanyaan atau soal yang terlihat.", crop)
             return
         }
         showChat()
@@ -435,7 +482,7 @@ class OverlayService : Service() {
                 val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("Jixys recognized text", text))
                 replaceThinking("Teks terdeteksi dan disalin. Meminta terjemahan…")
-                sendToGemini("Terjemahkan teks berikut ke bahasa Indonesia. Pertahankan nama, angka, dan format yang relevan:\n\n$text", null)
+                sendToGroq("Terjemahkan teks berikut ke bahasa Indonesia. Pertahankan nama, angka, dan format yang relevan:\n\n$text", null)
             }
             .addOnFailureListener { error ->
                 recognizer.close()

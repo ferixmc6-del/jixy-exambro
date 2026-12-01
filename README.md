@@ -6,20 +6,21 @@ A native Android (Kotlin + Jetpack Compose) floating assistant starter. Minimum 
 
 - Layar pengaturan Material 3 dark, palet #0F0F0F / #1E1E1E / #00E5FF.
 - Bubble overlay yang dapat digeser dan menempel di tepi layar; opacity dapat diubah dari menu.
-- JixyGPT dalam jendela terpisah yang mengizinkan sentuhan di luar jendela (`FLAG_NOT_FOCUSABLE` dan `FLAG_NOT_TOUCH_MODAL`). Saat kolom pesan difokuskan, `FLAG_NOT_FOCUSABLE` dilepas agar keyboard Android dapat tampil; `FLAG_NOT_TOUCH_MODAL` tetap aktif.
+- JixyGPT dalam jendela Compose yang dapat digeser dari header dan diubah ukurannya dari sudut kanan bawah, dengan batas ukuran/posisi layar. Sentuhan luar diteruskan saat idle; selama drag/resize sentuhan luar dimodal-kan sementara. Fokus keyboard mengatur `FLAG_NOT_FOCUSABLE` secara dinamis.
+- Chat memakai `LazyColumn` dengan auto-scroll saat pesan/IME berubah, animasi masuk untuk gelembung pesan, dan tombol kirim yang berdenyut saat ada permintaan.
 - Lampiran gambar melalui `Intent.ACTION_GET_CONTENT` (`image/*`) dan pratinjau thumbnail.
-- Gemini multimodal melalui Coroutines/IO. Gambar dikecilkan dan dikompresi JPEG sebelum di-base64-kan.
+- Groq Chat Completions multimodal melalui Coroutines/IO dengan model vision `qwen/qwen3.8-27b`. Gambar dikecilkan dan dikompresi JPEG sebelum dikirim sebagai Base64.
 - Crop AI dan Translate menggunakan screenshot Accessibility, selector area, dan OCR ML Kit Latin. Translate menyalin hasil OCR ke clipboard dan mengirim permintaan terjemahan ke JixyGPT.
 
-## Menyiapkan Gemini API key
+## Menyiapkan Groq API key
 
 Tambahkan baris ini ke `local.properties` di direktori root proyek:
 
 ```properties
-GEMINI_API_KEY=YOUR_GEMINI_API_KEY
+GROQ_API_KEY=YOUR_GROQ_API_KEY
 ```
 
-Gradle memasukkannya ke `BuildConfig.GEMINI_API_KEY`; `local.properties` sudah masuk `.gitignore`. Alternatif CI: set environment variable `GEMINI_API_KEY`. Jangan commit file lokal atau membagikan APK yang dibuat dengan key pribadi tanpa mempertimbangkan bahwa key di aplikasi client dapat diekstrak. Batasi key dengan kebijakan/quota yang sesuai.
+Gradle memasukkannya ke `BuildConfig.GROQ_API_KEY`; `local.properties` sudah masuk `.gitignore`. Alternatif CI: set environment variable `GROQ_API_KEY` (environment variable memiliki prioritas jika keduanya diatur). Jangan commit file lokal atau membagikan APK yang dibuat dengan key pribadi tanpa mempertimbangkan bahwa key yang dimasukkan ke aplikasi client dapat diekstrak. Batasi key dengan kebijakan/quota yang sesuai.
 
 ## Build
 
@@ -34,7 +35,7 @@ APK debug, jika build berhasil, berada di `app/build/outputs/apk/debug/app-debug
 1. Pasang APK, buka Jixys Overlay.
 2. Izinkan tampil di atas aplikasi lain.
 3. Aktifkan layanan **Jixys screen capture helper** di Pengaturan Aksesibilitas Android. Layanan tidak membaca isi jendela (canRetrieveWindowContent=false); dipakai hanya ketika pengguna menekan Crop AI/Translate.
-4. Izinkan akses gambar. API key Gemini harus tersedia saat build untuk panggilan Gemini.
+4. Izinkan akses gambar. API key Groq harus tersedia saat build untuk mengirim permintaan ke endpoint Chat Completions Groq.
 5. Ketuk bubble J untuk membuka menu. Seret untuk memindahkan; bubble akan menempel ke sisi terdekat.
 6. Untuk crop, tarik pada screenshot untuk memilih area lalu tekan tombol aksi.
 
@@ -45,5 +46,5 @@ Aplikasi ini **tidak menggunakan MediaProjection**. Aksi global screenshot Acces
 ## QA yang masih perlu di perangkat
 
 - Build/compile dan pemeriksaan source dapat dilakukan di CI/SDK Android.
-- Smoke test overlay, keyboard non-modal, perilaku accessibility screenshot, izin media, OCR, dan unggah Gemini harus dilakukan pada perangkat Android 9 serta versi target. Emulator/perangkat dengan OEM berbeda dapat mengubah alur penyimpanan screenshot.
+- Smoke test drag/resize overlay, keyboard/IME, sentuhan luar, perilaku accessibility screenshot, izin media, OCR, serta permintaan teks dan gambar ke Groq tetap perlu dilakukan pada perangkat Android 9 serta versi target. Emulator/perangkat dengan OEM berbeda dapat mengubah alur overlay dan penyimpanan screenshot.
 - Tidak ada tes otomatis yang mensimulasikan izin khusus sistem/Accessibility.
