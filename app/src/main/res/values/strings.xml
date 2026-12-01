@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Jixys Overlay</string>
+    <string name="accessibility_description">Allows Jixys Overlay to request a system screenshot when you tap Crop AI or Translate. Screen content is only processed after your action.</string>
+</resources>
